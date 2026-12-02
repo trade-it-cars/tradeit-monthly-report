@@ -17,7 +17,7 @@ const API_KEY = 'AIzaSyAi9czXc4VFqC10-BgEbPiHcPzjvBPWAfk'; // public web key of 
 const BASE = 'https://firestore.googleapis.com/v1/projects/tradehit-aee72/databases/(default)/documents';
 const WINDOW = 30;
 const FIRST_HOUR = 7; // Israel time; scheduled runs before this are skipped
-const ALLOWED = ['רעננה', 'הרצליה', 'חיפה', 'נתניה', 'ראשון לציון', 'תל אביב', 'חולון', 'ירושלים', 'פתח תקווה', 'באר שבע', 'טבריה', 'מודיעין', 'חדרה', 'עכו'];
+const ALLOWED = ['רעננה', 'הרצליה', 'חיפה', 'נתניה', 'ראשון לציון', 'תל אביב', 'חולון', 'ירושלים', 'פתח תקווה', 'באר שבע', 'טבריה', 'מודיעין', 'חדרה', 'עכו', 'כרמיאל'];
 
 // BO sale-status labels (from the BO app) and the user's "open" rule applied to the label
 const STATUS = { active: 'פעיל', phase2_active: 'שלב 2 - מכירה פעילה', waiting_for_test_file: 'ממתין לקובץ בדיקה', auction_closed: 'מכירה נסגרה', quality_check: 'בדיקת איכות', trader_selected: 'זוכה אושר', contract_requested: 'נדרש הסכם', purchased: 'נרכש', paid: 'שולם', delivered: 'הועבר', sold: 'נמכר', failed: 'נכשל', inactive: 'לא פעיל', pending: 'בהמתנה', draft: 'טיוטה', deal_not_closed: 'עסקה לא נסגרה' };
