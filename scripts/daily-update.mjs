@@ -17,7 +17,7 @@ const API_KEY = 'AIzaSyAi9czXc4VFqC10-BgEbPiHcPzjvBPWAfk'; // public web key of 
 const BASE = 'https://firestore.googleapis.com/v1/projects/tradehit-aee72/databases/(default)/documents';
 const WINDOW = 30;
 const FIRST_HOUR = 7; // Israel time; scheduled runs before this are skipped
-const ALLOWED = ['רעננה', 'הרצליה', 'חיפה', 'נתניה', 'ראשון לציון', 'תל אביב', 'חולון', 'ירושלים', 'פתח תקווה', 'באר שבע', 'טבריה', 'מודיעין', 'חדרה', 'עכו', 'כרמיאל'];
+const ALLOWED = ['רעננה', 'הרצליה', 'חיפה', 'נתניה', 'ראשון לציון', 'תל אביב', 'חולון', 'ירושלים', 'פתח תקווה', 'באר שבע', 'טבריה', 'מודיעין', 'חדרה', 'עכו', 'כרמיאל', 'חיפה נחימוב'];
 
 // BO sale-status labels (from the BO app) and the user's "open" rule applied to the label
 const STATUS = { active: 'פעיל', phase2_active: 'שלב 2 - מכירה פעילה', waiting_for_test_file: 'ממתין לקובץ בדיקה', auction_closed: 'מכירה נסגרה', quality_check: 'בדיקת איכות', trader_selected: 'זוכה אושר', contract_requested: 'נדרש הסכם', purchased: 'נרכש', paid: 'שולם', delivered: 'הועבר', sold: 'נמכר', failed: 'נכשל', inactive: 'לא פעיל', pending: 'בהמתנה', draft: 'טיוטה', deal_not_closed: 'עסקה לא נסגרה' };
@@ -127,16 +127,22 @@ async function main() {
   const token = await signIn(process.env.BO_EMAIL, process.env.BO_PASSWORD);
   const base = JSON.parse(readFileSync('data.json', 'utf8'));
   const from = ilDay(new Date(now.getTime() - WINDOW * 86400000));
-  // assign.json: cars that management opened in BO for a branch -> { "<plate>": { rep, branch } }.
-  // Day and status still come from BO; only the rep and branch are replaced.
+  // assign.json: { "<plate>": { rep, branch, closed } }
+  //   rep + branch: a car that management opened in BO for a branch is credited to that branch's rep;
+  //   closed: 1   : a deal from the deals sheet (with a new-car order number) counts as closed.
+  // The day still comes from BO.
   let assign = {};
   try { assign = JSON.parse(readFileSync('assign.json', 'utf8')); } catch (e) { /* optional file */ }
   const assigned = [];
   const all = (await fetchBoRows(token, from)).map(r => {
     const a = assign[r.plate];
-    if (!a || !a.rep || !a.branch) return r;
+    if (!a || typeof a !== 'object') return r;
+    const out = { ...r };
+    if (a.rep && a.branch) { out.rep = a.rep; out.branch = a.branch; }
+    if (a.closed === 1 || a.closed === true) out.status = 'נמכר';
+    if (out.rep === r.rep && out.branch === r.branch && out.status === r.status) return r;
     assigned.push(r.plate);
-    return { ...r, rep: a.rep, branch: a.branch };
+    return out;
   });
   if (!all.length) throw new Error('bo_returned_no_cars');
   if (assigned.length) console.log('assigned to a branch: ' + assigned.join(', '));
