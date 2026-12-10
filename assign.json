@@ -1,6 +1,11 @@
 {
- "_about": "Cars that management opened in BO for a branch: plate -> rep and branch shown in the report. Day and sale status still come from BO.",
+ "_about": "plate -> rep and branch (a car management opened in BO for a branch) and/or closed: 1 (a deal from the deals sheet with a new-car order number counts as closed). The day still comes from BO.",
  "26049102": {"rep": "דוד לוזון", "branch": "באר שבע"},
  "9831538": {"rep": "חובב", "branch": "טבריה"},
- "13224403": {"rep": "חובב", "branch": "טבריה"}
+ "13224403": {"rep": "חובב", "branch": "טבריה"},
+ "19096303": {"rep": "חובב אלפסי", "branch": "טבריה"},
+ "20362902": {"rep": "דודו דוידי", "branch": "פתח תקווה"},
+ "45675503": {"rep": "פיראס", "branch": "כרמיאל"},
+ "18222802": {"closed": 1},
+ "14244101": {"closed": 1}
 }
