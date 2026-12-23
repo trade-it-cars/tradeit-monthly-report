@@ -8,6 +8,9 @@
 // Only branch cars (ALLOWED). Never "הנהלה". A car whose branch is an unknown internal id gets the
 // rep's usual branch. Every day in the last WINDOW days whose cars differ from what the site shows
 // is replaced in daily.json (days + rows). data.json is never touched.
+// daily.json "today" = the deals closed today for the "היום" view: every branch car whose customer signed
+// the deal today (BO "תאריך חתימת הלקוח" = purchasedAt), whenever it was uploaded, plus cars uploaded and
+// closed today.
 //
 // env: BO_EMAIL, BO_PASSWORD (repo secrets), FORCE=true to skip the time-of-day guard.
 
@@ -41,7 +44,8 @@ async function signIn(email, password) {
   return j.idToken;
 }
 
-export async function fetchBoRows(token, fromDay) {
+// field: 'createdAt' (cars uploaded since fromDay) or 'purchasedAt' (deals the customer signed since fromDay)
+export async function fetchBoRows(token, fromDay, field = 'createdAt') {
   const H = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   const list = async (col, fields) => {
     const out = new Map(); let tok = '';
@@ -64,9 +68,9 @@ export async function fetchBoRows(token, fromDay) {
     method: 'POST', headers: H,
     body: JSON.stringify({ structuredQuery: {
       from: [{ collectionId: 'cars' }],
-      select: { fields: ['carNumber', 'auctionStatus', 'createdBy', 'createdByBranchId', 'createdAt'].map(fieldPath => ({ fieldPath })) },
-      where: { fieldFilter: { field: { fieldPath: 'createdAt' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: since } } },
-      orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+      select: { fields: ['carNumber', 'auctionStatus', 'createdBy', 'createdByBranchId', 'createdAt', 'purchasedAt'].map(fieldPath => ({ fieldPath })) },
+      where: { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: since } } },
+      orderBy: [{ field: { fieldPath: field }, direction: 'DESCENDING' }],
     } }),
   });
   const j = await r.json();
@@ -76,6 +80,7 @@ export async function fetchBoRows(token, fromDay) {
     return {
       plate: clean(f.carNumber ?? x.document.name.split('/').pop()),
       day: f.createdAt ? ilDay(new Date(f.createdAt)) : null,
+      signed: f.purchasedAt ? ilDay(new Date(f.purchasedAt)) : null,
       rep: clean(f.createdBy ? repName(f.createdBy) : '—'),
       branch: clean(f.createdByBranchId ? branchName(f.createdByBranchId) : '—'),
       status: statusLabel(f.auctionStatus),
@@ -83,8 +88,9 @@ export async function fetchBoRows(token, fromDay) {
   });
 }
 
-// all = BO rows; base = data.json; daily = daily.json. Returns the new daily.json object + a report.
-export function computeUpdate(all, base, daily, now = new Date()) {
+// all = BO rows; base = data.json; daily = daily.json; signedCars = BO rows of deals signed since yesterday.
+// Returns the new daily.json object + a report.
+export function computeUpdate(all, base, daily, now = new Date(), signedCars = []) {
   const TODAY = ilDay(now), FROM = ilDay(new Date(now.getTime() - WINDOW * 86400000));
   const dr = daily.rows || []; const rep = new Set((daily.days || []).concat(dr.map(r => r[0])));
   const eff = (base.rows || []).filter(r => !rep.has(r[0])).concat(dr).filter(r => ALLOWED.includes(r[2]));
@@ -108,8 +114,17 @@ export function computeUpdate(all, base, daily, now = new Date()) {
   const updated = `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
   const rows = dr.filter(r => !C.has(r[0])).concat(add).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   const days = [...new Set((daily.days || []).concat(changed))].sort();
+  // today's closed deals: signed today (any upload day) + uploaded and closed today, one per car
+  const seen = new Set(), todayClosed = [];
+  for (const r of signedCars.filter(r => r.signed === TODAY).concat(all.filter(r => r.day === TODAY))) {
+    if (seen.has(r.plate) || OPEN(r.status)) continue;
+    seen.add(r.plate);
+    const b = isId(r.branch) ? homeOf(r.rep) : r.branch;
+    if (ALLOWED.includes(b)) todayClosed.push([r.rep, b]);
+  }
+  todayClosed.sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   const detail = changed.map(d => { const e = eff.filter(r => r[0] === d), b = bo.filter(r => r[0] === d); return `${d}: ${e.length}/${e.reduce((a, r) => a + Number(r[3]), 0)} -> ${b.length}/${b.reduce((a, r) => a + r[3], 0)}`; });
-  return { next: { updated, days, rows }, report: { TODAY, FROM, loaded: all.length, inWindow: bo.length, closedInWindow: bo.reduce((a, r) => a + r[3], 0), changedDays: changed.length, detail, fixed } };
+  return { next: { updated, days, rows, today: { day: TODAY, closed: todayClosed } }, report: { TODAY, FROM, loaded: all.length, inWindow: bo.length, closedInWindow: bo.reduce((a, r) => a + r[3], 0), changedDays: changed.length, closedToday: todayClosed.length, detail, fixed } };
 }
 
 async function main() {
@@ -134,19 +149,22 @@ async function main() {
   let assign = {};
   try { assign = JSON.parse(readFileSync('assign.json', 'utf8')); } catch (e) { /* optional file */ }
   const assigned = [];
-  const all = (await fetchBoRows(token, from)).map(r => {
+  const applyAssign = log => r => {
     const a = assign[r.plate];
     if (!a || typeof a !== 'object') return r;
     const out = { ...r };
     if (a.rep && a.branch) { out.rep = a.rep; out.branch = a.branch; }
     if (a.closed === 1 || a.closed === true) out.status = 'נמכר';
     if (out.rep === r.rep && out.branch === r.branch && out.status === r.status) return r;
-    assigned.push(r.plate);
+    if (log) assigned.push(r.plate);
     return out;
-  });
+  };
+  const all = (await fetchBoRows(token, from)).map(applyAssign(true));
   if (!all.length) throw new Error('bo_returned_no_cars');
   if (assigned.length) console.log('assigned to a branch: ' + assigned.join(', '));
-  const { next, report } = computeUpdate(all, base, daily, now);
+  // deals the customer signed today (BO "תאריך חתימת הלקוח"), whatever day the car was uploaded
+  const signedCars = (await fetchBoRows(token, ilDay(now), 'purchasedAt')).map(applyAssign(false));
+  const { next, report } = computeUpdate(all, base, daily, now, signedCars);
   writeFileSync('daily.json', JSON.stringify(next, null, 1) + '\n');
   console.log(JSON.stringify(report));
   if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `updated=${next.updated}\n`, { flag: 'a' });
