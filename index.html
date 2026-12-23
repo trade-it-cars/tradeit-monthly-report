@@ -115,6 +115,9 @@
   .rep-num{text-align:center;font-size:13px;font-weight:700}
   .rep-num.blue{color:var(--blue)}.rep-num.green{color:var(--green)}
   .pc{display:flex;flex-direction:column;align-items:center;line-height:1.15}
+  .branches.today .pct-pill,.branches.today .branch-prog,.branches.today .prog-legend,.branches.today .conv-line,
+  .branches.today .rep-header span:nth-child(4),.branches.today .rep-row .pc{display:none}
+  .branches.today .rep-header,.branches.today .rep-row{grid-template-columns:1fr 90px 90px;min-width:0}
   .pc b{font-size:13px;font-weight:800}
   .pc i{font-style:normal;font-size:10px;color:var(--muted)}
 
@@ -229,6 +232,7 @@ let ROWS = BASE.slice();
 let LATEST = null;
 let charts = {};
 const dailyInfo = {loaded:false, updated:null, added:0, filtered:0, dupes:0};
+let TODAY_CLOSED = null;   // [[rep, branch], ...]: deals the customer signed today (daily.json "today"), for the היום view
 
 function mk(id, cfg){
   if(charts[id]) charts[id].destroy();
@@ -253,6 +257,9 @@ async function loadData(){
   const all = (base.rows || []).filter(r => !replaced.has(r[0])).concat(dayRows);
   const kept = all.filter(r => ALLOWED.includes(r[2]) && !EXCLUDED.includes(r[2]));
   ROWS = kept.map(r => [r[0], r[1], r[2], '', Number(r[3])]);
+  const td = daily.today;
+  TODAY_CLOSED = td && td.day === TODAY && Array.isArray(td.closed)
+    ? td.closed.filter(c => ALLOWED.includes(c[1]) && !EXCLUDED.includes(c[1])) : null;
   dailyInfo.loaded = true;
   dailyInfo.updated = daily.updated || base.updated || null;
   dailyInfo.added = dayRows.length;
@@ -260,17 +267,23 @@ async function loadData(){
 }
 
 /* ---------- aggregation ---------- */
-function summarize(rows){
+// soldList ([[rep, branch], ...]) = closed deals counted on their own (the היום view: deals signed today),
+// instead of the closed flag of the uploaded rows
+function summarize(rows, soldList){
   const by = {};
-  rows.forEach(([d, r, b, p, s]) => {
+  const unit = (b, r) => {
     const B = by[b] = by[b] || {name:b, up:0, sold:0, reps:{}};
-    B.up++; B.sold += s;
-    const R = B.reps[r] = B.reps[r] || {name:r, up:0, sold:0};
-    R.up++; R.sold += s;
+    return [B, B.reps[r] = B.reps[r] || {name:r, up:0, sold:0}];
+  };
+  rows.forEach(([d, r, b, p, s]) => {
+    const [B, R] = unit(b, r);
+    B.up++; R.up++;
+    if(!soldList){ B.sold += s; R.sold += s; }
   });
+  (soldList || []).forEach(([r, b]) => { const [B, R] = unit(b, r); B.sold++; R.sold++; });
   const branches = Object.values(by).map(B => ({...B, reps:Object.values(B.reps).sort((a,b) => b.up-a.up || b.sold-a.sold)}));
   branches.sort((a,b) => b.up-a.up || b.sold-a.sold);
-  return {up:rows.length, sold:rows.reduce((t,x) => t + x[4], 0), branches};
+  return {up:rows.length, sold:soldList ? soldList.length : rows.reduce((t,x) => t + x[4], 0), branches};
 }
 /* ---------- periods: today / month / quarter / half / year ---------- */
 const TODAY = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Jerusalem'}).format(new Date());
@@ -396,8 +409,10 @@ function render(){
   writeHash();
   const wk = curWeek();
   const rows = ROWS.filter(r => PT[t].key(r[0]) === k && inB(r) && inW(r));
-  const S = summarize(rows);
   const isToday = t === 'today';
+  // היום: נסגרו = deals the customer signed today, whatever day the car was uploaded
+  const todaySold = isToday && TODAY_CLOSED ? TODAY_CLOSED.filter(c => !br || c[1] === br) : null;
+  const S = summarize(rows, todaySold);
   const pName = isToday ? 'היום' : wk ? `שבוע ${wk.n} ב${monthName(k)}` : periodName(t, k, false), year = isToday ? TODAY.slice(0,4) : k.slice(0,4);
   const bTag = br ? ' · ' + br : '';
   const isCurrent = isToday ? false : wk ? (TODAY >= wk.from && TODAY <= wk.to) : k === PT[t].key(MAXDAY);
@@ -410,6 +425,7 @@ function render(){
   if(isToday){
     const u = dailyInfo.updated || '';
     sub.push(u.slice(0,10) === TODAY ? `נכון לעדכון של ${u.slice(11,16)} · מתעדכן כל שעה` : 'הנתונים של היום עוד לא עודכנו · מתעדכן כל שעה');
+    if(todaySold) sub.push('נסגרו = עסקאות שנחתמו היום');
   }
   if(t === 'quarter' || t === 'half') sub.push(periodRange(t, k));
   if(wk) sub.push(weekRange(wk));
@@ -419,6 +435,9 @@ function render(){
   document.getElementById('hSold').textContent = S.sold;
 
   const inName = isToday ? 'היום' : t === 'year' ? `ב-${year}` : `ב${pName}`;
+  // the today view shows counts only: deals signed today are not a share of today's uploads
+  document.getElementById('convTitle').closest('.card').style.display = isToday ? 'none' : '';
+  document.getElementById('convByTitle').closest('.card').style.display = isToday ? 'none' : '';
   document.getElementById('convTitle').textContent = `אחוזי המרה ${t === 'year' ? year : pName}${bTag}`;
   document.getElementById('convHint').textContent = `כמה הצעות עלו ${inName}${br ? ' בסניף ' + br : ''} לעומת כמה מהן נסגרו`;
   document.getElementById('cvPct').textContent = fmt(rate(S.sold, S.up));
@@ -466,6 +485,8 @@ function render(){
 
 function renderBranches(S){
   const box = document.getElementById('branches');
+  const isToday = STATE.type === 'today';
+  box.classList.toggle('today', isToday);
   if(!S.branches.length){
     const when = STATE.type === 'today' ? 'היום' : 'בתקופה הזו';
     box.innerHTML = `<div class="card empty-card">${STATE.branch ? 'אין הצעות בסניף ' + esc(STATE.branch) + ' ' + when : 'אין הצעות ' + when}</div>`;
@@ -474,7 +495,7 @@ function renderBranches(S){
   box.innerHTML = S.branches.map(b => {
     const p = rate(b.sold, b.up);
     const cls = p === null ? 'pct-low' : p >= 20 ? 'pct-high' : p >= 5 ? 'pct-mid' : p > 0 ? 'pct-low' : 'pct-zero';
-    const top = (p !== null && p >= 20 && b.up >= 10) ? '🏆 ' : '';
+    const top = (!isToday && p !== null && p >= 20 && b.up >= 10) ? '🏆 ' : '';
     const w = b.up ? b.sold / b.up * 100 : 0;
     return `<div class="branch-block">
       <div class="branch-header" onclick="toggleBranch(this)">
